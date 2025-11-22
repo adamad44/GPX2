@@ -167,7 +167,7 @@
 
 			.hud-overlay {
 				position: absolute;
-				bottom: calc(30px + env(safe-area-inset-bottom));
+				bottom: calc(80px + env(safe-area-inset-bottom));
 				left: 20px;
 				right: 20px;
 				background: rgba(255, 255, 255, 0.95);
@@ -336,7 +336,12 @@
 					<button class="btn outline debug-toggle" onclick="centerMap()">
 						Re-center
 					</button>
-					<button id="courseUpBtn" class="btn outline debug-toggle" style="background: var(--primary); color: white;" onclick="toggleCourseUp()">
+					<button
+						id="courseUpBtn"
+						class="btn outline debug-toggle"
+						style="background: var(--primary); color: white"
+						onclick="toggleCourseUp()"
+					>
 						Head Up
 					</button>
 				</div>
@@ -358,17 +363,18 @@
 			let userMarker = null;
 			let routePolyline = null;
 			let guideLine = null; // Line from user to route
-		let watchId = null;
-		let isDebug = false;
-		let debugInterval = null;
-		let debugIndex = 0;
-		let isFollowing = true;
+			let watchId = null;
+			let isDebug = false;
+			let debugInterval = null;
+			let debugIndex = 0;
+			let isFollowing = true;
 		let isCourseUp = true; // Default to Auto Rotate
+		let lastRotation = 0;
 
 		// --- INITIALIZATION ---
-		document.addEventListener("DOMContentLoaded", () => {
-			renderRouteList();
-		});			// --- ROUTE MANAGEMENT ---
+			document.addEventListener("DOMContentLoaded", () => {
+				renderRouteList();
+			}); // --- ROUTE MANAGEMENT ---
 			function saveRoutes() {
 				localStorage.setItem("myRoutes", JSON.stringify(routes));
 				renderRouteList();
@@ -530,7 +536,7 @@
 				}).addTo(map);
 
 				// Disable following on user interaction
-				map.on('dragstart', () => {
+				map.on("dragstart", () => {
 					isFollowing = false;
 				});
 			}
@@ -574,19 +580,19 @@
 				// Auto-Center and Auto-Rotate
 				if (isFollowing) {
 					map.setView([lat, lng], 18, { animate: true });
-					
+
 					if (isCourseUp && heading !== null && !isNaN(heading)) {
-						const mapEl = document.getElementById('map');
+						const mapEl = document.getElementById("map");
 						mapEl.style.transform = `rotate(${-heading}deg)`;
-						mapEl.classList.add('rotating');
-						
+						mapEl.classList.add("rotating");
+
 						// Counter-rotate marker so it stays "up" relative to map (which is rotated down)
-						// Actually, if map is rotated -H, and marker is rotated H (absolute), 
+						// Actually, if map is rotated -H, and marker is rotated H (absolute),
 						// the marker visual rotation relative to screen is 0 (Up).
 						// So we just set marker rotation to heading as usual.
 					} else {
-						document.getElementById('map').style.transform = 'none';
-						document.getElementById('map').classList.remove('rotating');
+						document.getElementById("map").style.transform = "none";
+						document.getElementById("map").classList.remove("rotating");
 					}
 				}
 
@@ -606,8 +612,11 @@
 				const distToRoute = getDistance(userLoc, nearest.point);
 				const statusPill = document.getElementById("statusPill");
 				const routeStatus = document.getElementById("routeStatus");
+				
+				let isOnTrack = true;
 
 				if (distToRoute > 40) {
+					isOnTrack = false;
 					statusPill.textContent = "Off Route";
 					statusPill.classList.add("warning");
 					routeStatus.textContent = `Off Track (${Math.round(distToRoute)}m)`;
@@ -621,7 +630,50 @@
 					guideLine.setStyle({ opacity: 0 }); // Hide guide line
 				}
 
-				// Distance to end (rough approx from nearest index)
+				// Auto-Center and Auto-Rotate
+				if (isFollowing) {
+					map.setView([lat, lng], 18, { animate: true });
+					
+					if (isCourseUp) {
+						let targetHeading = heading;
+
+						// If on track, use the route's bearing instead of GPS heading for smoothness
+						if (isOnTrack && nearest.index < currentRoute.points.length - 1) {
+							// Look ahead a bit to get a stable bearing (e.g. next point or 20m ahead)
+							const nextPoint = currentRoute.points[Math.min(nearest.index + 1, currentRoute.points.length - 1)];
+							targetHeading = getBearing(nearest.point, nextPoint);
+						}
+
+						// Fallback to GPS heading if off track or end of route
+						if (targetHeading === null || isNaN(targetHeading)) {
+							targetHeading = heading;
+						}
+
+						if (targetHeading !== null && !isNaN(targetHeading)) {
+							// Smooth rotation
+							// Handle wrapping 350 -> 10 degrees
+							let diff = targetHeading - lastRotation;
+							while (diff < -180) diff += 360;
+							while (diff > 180) diff -= 360;
+							
+							// Apply smoothing factor (0.1 = very smooth/slow, 1.0 = instant)
+							lastRotation += diff * 0.1; 
+							
+							const mapEl = document.getElementById('map');
+							mapEl.style.transform = `rotate(${-lastRotation}deg)`;
+							mapEl.classList.add('rotating');
+						}
+					} else {
+						document.getElementById('map').style.transform = 'none';
+						document.getElementById('map').classList.remove('rotating');
+					}
+				}
+
+				// Rotate marker if heading available (keep marker showing true GPS heading)
+				const userMarkerEl = document.querySelector(".user-marker");
+				if (userMarkerEl && heading !== null) {
+					userMarkerEl.style.transform = `rotate(${heading}deg)`;
+				}				// Distance to end (rough approx from nearest index)
 				// Sum distance from nearest index to end
 				let distToEnd = 0;
 				for (let i = nearest.index; i < currentRoute.points.length - 1; i++) {
@@ -648,15 +700,15 @@
 
 			function toggleCourseUp() {
 				isCourseUp = !isCourseUp;
-				const btn = document.getElementById('courseUpBtn');
+				const btn = document.getElementById("courseUpBtn");
 				if (isCourseUp) {
 					btn.style.background = "var(--primary)";
 					btn.style.color = "white";
 				} else {
 					btn.style.background = "transparent";
 					btn.style.color = "var(--primary)";
-					document.getElementById('map').style.transform = 'none';
-					document.getElementById('map').classList.remove('rotating');
+					document.getElementById("map").style.transform = "none";
+					document.getElementById("map").classList.remove("rotating");
 				}
 			}
 
@@ -674,6 +726,23 @@
 				const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
 				return R * c;
+			}
+
+			function getBearing(start, end) {
+				const toRad = (deg) => (deg * Math.PI) / 180;
+				const toDeg = (rad) => (rad * 180) / Math.PI;
+
+				const startLat = toRad(start.lat);
+				const startLng = toRad(start.lng);
+				const endLat = toRad(end.lat);
+				const endLng = toRad(end.lng);
+
+				const y = Math.sin(endLng - startLng) * Math.cos(endLat);
+				const x =
+					Math.cos(startLat) * Math.sin(endLat) -
+					Math.sin(startLat) * Math.cos(endLat) * Math.cos(endLng - startLng);
+				const brng = toDeg(Math.atan2(y, x));
+				return (brng + 360) % 360;
 			}
 
 			function findNearestPointOnRoute(userLoc, points) {
