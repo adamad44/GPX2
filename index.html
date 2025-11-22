@@ -370,11 +370,44 @@
 			let isFollowing = true;
 		let isCourseUp = true; // Default to Auto Rotate
 		let lastRotation = 0;
+		let targetRotation = 0;
+		let animationFrameId = null;
 
 		// --- INITIALIZATION ---
 			document.addEventListener("DOMContentLoaded", () => {
 				renderRouteList();
-			}); // --- ROUTE MANAGEMENT ---
+			}); 		// --- ANIMATION LOOP ---
+		function animateMapRotation() {
+			if (!isCourseUp || !isFollowing) {
+				cancelAnimationFrame(animationFrameId);
+				return;
+			}
+
+			// Smoothly interpolate lastRotation towards targetRotation
+			let diff = targetRotation - lastRotation;
+			
+			// Handle wrapping (shortest path)
+			while (diff < -180) diff += 360;
+			while (diff > 180) diff -= 360;
+
+			// If difference is small, snap to it to stop calculation
+			if (Math.abs(diff) < 0.1) {
+				lastRotation = targetRotation;
+			} else {
+				// Lerp factor: 0.05 is very smooth, 0.1 is snappier
+				lastRotation += diff * 0.05; 
+			}
+
+			const mapEl = document.getElementById('map');
+			if (mapEl) {
+				mapEl.style.transform = `rotate(${-lastRotation}deg)`;
+				mapEl.classList.add('rotating');
+			}
+
+			animationFrameId = requestAnimationFrame(animateMapRotation);
+		}
+
+		// --- ROUTE MANAGEMENT ---
 			function saveRoutes() {
 				localStorage.setItem("myRoutes", JSON.stringify(routes));
 				renderRouteList();
@@ -562,7 +595,8 @@
 
 			function stopNavigation() {
 				if (watchId) navigator.geolocation.clearWatch(watchId);
-				if (debugInterval) clearInterval(debugInterval);
+				if (debugInterval) clearTimeout(debugInterval);
+				cancelAnimationFrame(animationFrameId);
 				isDebug = false;
 			}
 
@@ -612,7 +646,7 @@
 				const distToRoute = getDistance(userLoc, nearest.point);
 				const statusPill = document.getElementById("statusPill");
 				const routeStatus = document.getElementById("routeStatus");
-				
+
 				let isOnTrack = true;
 
 				if (distToRoute > 40) {
@@ -633,39 +667,37 @@
 				// Auto-Center and Auto-Rotate
 				if (isFollowing) {
 					map.setView([lat, lng], 18, { animate: true });
-					
+
 					if (isCourseUp) {
-						let targetHeading = heading;
+						let newHeading = heading;
 
 						// If on track, use the route's bearing instead of GPS heading for smoothness
 						if (isOnTrack && nearest.index < currentRoute.points.length - 1) {
 							// Look ahead a bit to get a stable bearing (e.g. next point or 20m ahead)
-							const nextPoint = currentRoute.points[Math.min(nearest.index + 1, currentRoute.points.length - 1)];
-							targetHeading = getBearing(nearest.point, nextPoint);
+							const nextPoint =
+								currentRoute.points[
+									Math.min(nearest.index + 1, currentRoute.points.length - 1)
+								];
+							newHeading = getBearing(nearest.point, nextPoint);
 						}
 
 						// Fallback to GPS heading if off track or end of route
-						if (targetHeading === null || isNaN(targetHeading)) {
-							targetHeading = heading;
+						if (newHeading === null || isNaN(newHeading)) {
+							newHeading = heading;
 						}
 
-						if (targetHeading !== null && !isNaN(targetHeading)) {
-							// Smooth rotation
-							// Handle wrapping 350 -> 10 degrees
-							let diff = targetHeading - lastRotation;
-							while (diff < -180) diff += 360;
-							while (diff > 180) diff -= 360;
-							
-							// Apply smoothing factor (0.1 = very smooth/slow, 1.0 = instant)
-							lastRotation += diff * 0.1; 
-							
-							const mapEl = document.getElementById('map');
-							mapEl.style.transform = `rotate(${-lastRotation}deg)`;
-							mapEl.classList.add('rotating');
+						if (newHeading !== null && !isNaN(newHeading)) {
+							targetRotation = newHeading;
+							// Start animation loop if not running
+							if (!animationFrameId) {
+								animateMapRotation();
+							}
 						}
 					} else {
-						document.getElementById('map').style.transform = 'none';
-						document.getElementById('map').classList.remove('rotating');
+						document.getElementById("map").style.transform = "none";
+						document.getElementById("map").classList.remove("rotating");
+						cancelAnimationFrame(animationFrameId);
+						animationFrameId = null;
 					}
 				}
 
@@ -673,7 +705,7 @@
 				const userMarkerEl = document.querySelector(".user-marker");
 				if (userMarkerEl && heading !== null) {
 					userMarkerEl.style.transform = `rotate(${heading}deg)`;
-				}				// Distance to end (rough approx from nearest index)
+				} // Distance to end (rough approx from nearest index)
 				// Sum distance from nearest index to end
 				let distToEnd = 0;
 				for (let i = nearest.index; i < currentRoute.points.length - 1; i++) {
@@ -784,33 +816,56 @@
 				if (!currentRoute) return;
 				debugIndex = 0;
 
-				debugInterval = setInterval(() => {
-					if (debugIndex >= currentRoute.points.length) {
+				const speedMph = 50;
+				const speedMs = speedMph * 0.44704; // Convert mph to m/s
+
+				function step() {
+					if (!isDebug) return;
+
+					if (debugIndex >= currentRoute.points.length - 1) {
 						debugIndex = 0; // Loop
 					}
 
 					const pt = currentRoute.points[debugIndex];
+					const nextPt = currentRoute.points[debugIndex + 1];
+					
+					// Calculate distance to next point
+					const dist = getDistance(pt, nextPt);
+					
+					// Calculate time needed to travel this distance at speedMs
+					// Time = Distance / Speed
+					// If distance is 0 (duplicate points), default to small delay
+					let timeToNext = (dist / speedMs) * 1000; 
+					if (timeToNext < 20) timeToNext = 20; // Min delay
 
 					// Simulate a bit of noise/deviation occasionally
 					let lat = pt.lat;
 					let lng = pt.lng;
 
-					// Every 20th point, drift off track to test "Off Route" logic
+					// Every 50th point, drift off track to test "Off Route" logic
 					if (debugIndex % 50 > 40) {
 						lat += 0.0005; // Drift
 					}
+
+					// Calculate bearing for heading
+					const bearing = getBearing(pt, nextPt);
 
 					updatePosition({
 						coords: {
 							latitude: lat,
 							longitude: lng,
 							accuracy: 10,
-							heading: (debugIndex * 10) % 360, // Fake heading
+							heading: bearing
 						},
 					});
 
 					debugIndex++;
-				}, 500); // Move every 500ms
+					
+					// Schedule next step
+					debugInterval = setTimeout(step, timeToNext);
+				}
+
+				step();
 			}
 		</script>
 	</body>
