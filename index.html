@@ -149,17 +149,25 @@
 			/* Map View */
 			#map-view {
 				position: relative;
+				overflow: hidden;
 			}
 			#map {
 				flex: 1;
 				width: 100%;
 				height: 100%;
 				z-index: 1;
+				transition: transform 0.3s ease-out;
+			}
+			#map.rotating {
+				width: 150%;
+				height: 150%;
+				margin-left: -25%;
+				margin-top: -25%;
 			}
 
 			.hud-overlay {
 				position: absolute;
-				bottom: 30px;
+				bottom: calc(30px + env(safe-area-inset-bottom));
 				left: 20px;
 				right: 20px;
 				background: rgba(255, 255, 255, 0.95);
@@ -171,6 +179,7 @@
 				display: flex;
 				flex-direction: column;
 				gap: 10px;
+				margin-bottom: 20px;
 			}
 
 			.hud-top {
@@ -327,6 +336,9 @@
 					<button class="btn outline debug-toggle" onclick="centerMap()">
 						Re-center
 					</button>
+					<button id="courseUpBtn" class="btn outline debug-toggle" style="background: var(--primary); color: white;" onclick="toggleCourseUp()">
+						Head Up
+					</button>
 				</div>
 			</div>
 		</div>
@@ -346,17 +358,17 @@
 			let userMarker = null;
 			let routePolyline = null;
 			let guideLine = null; // Line from user to route
-			let watchId = null;
-			let isDebug = false;
-			let debugInterval = null;
-			let debugIndex = 0;
+		let watchId = null;
+		let isDebug = false;
+		let debugInterval = null;
+		let debugIndex = 0;
+		let isFollowing = true;
+		let isCourseUp = true; // Default to Auto Rotate
 
-			// --- INITIALIZATION ---
-			document.addEventListener("DOMContentLoaded", () => {
-				renderRouteList();
-			});
-
-			// --- ROUTE MANAGEMENT ---
+		// --- INITIALIZATION ---
+		document.addEventListener("DOMContentLoaded", () => {
+			renderRouteList();
+		});			// --- ROUTE MANAGEMENT ---
 			function saveRoutes() {
 				localStorage.setItem("myRoutes", JSON.stringify(routes));
 				renderRouteList();
@@ -516,6 +528,11 @@
 					dashArray: "10, 10",
 					opacity: 0.6,
 				}).addTo(map);
+
+				// Disable following on user interaction
+				map.on('dragstart', () => {
+					isFollowing = false;
+				});
 			}
 
 			function startNavigation() {
@@ -554,9 +571,28 @@
 				// Update Marker
 				userMarker.setLatLng([lat, lng]);
 
+				// Auto-Center and Auto-Rotate
+				if (isFollowing) {
+					map.setView([lat, lng], 18, { animate: true });
+					
+					if (isCourseUp && heading !== null && !isNaN(heading)) {
+						const mapEl = document.getElementById('map');
+						mapEl.style.transform = `rotate(${-heading}deg)`;
+						mapEl.classList.add('rotating');
+						
+						// Counter-rotate marker so it stays "up" relative to map (which is rotated down)
+						// Actually, if map is rotated -H, and marker is rotated H (absolute), 
+						// the marker visual rotation relative to screen is 0 (Up).
+						// So we just set marker rotation to heading as usual.
+					} else {
+						document.getElementById('map').style.transform = 'none';
+						document.getElementById('map').classList.remove('rotating');
+					}
+				}
+
 				// Rotate marker if heading available
 				const markerEl = document.querySelector(".user-marker");
-				if (markerEl && heading) {
+				if (markerEl && heading !== null) {
 					markerEl.style.transform = `rotate(${heading}deg)`;
 				}
 
@@ -605,7 +641,22 @@
 			function centerMap() {
 				const latLng = userMarker.getLatLng();
 				if (latLng.lat !== 0) {
-					map.setView(latLng, 17);
+					isFollowing = true;
+					map.setView(latLng, 18, { animate: true });
+				}
+			}
+
+			function toggleCourseUp() {
+				isCourseUp = !isCourseUp;
+				const btn = document.getElementById('courseUpBtn');
+				if (isCourseUp) {
+					btn.style.background = "var(--primary)";
+					btn.style.color = "white";
+				} else {
+					btn.style.background = "transparent";
+					btn.style.color = "var(--primary)";
+					document.getElementById('map').style.transform = 'none';
+					document.getElementById('map').classList.remove('rotating');
 				}
 			}
 
